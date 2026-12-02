@@ -2,7 +2,7 @@ name: E2E Test
 
 on:
   push:
-    branches: ['codex/image-copy-race-probe']
+    branches: ['codex/image-copy-race-probe-intel']
   pull_request:
     types: [opened, synchronize, reopened]
     # This is the desktop electron Playwright suite. packages/muya has its
@@ -24,7 +24,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15]
+        os: [macos-15-intel]
     defaults:
       run:
         shell: bash
