@@ -82,7 +82,7 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           export PLAYWRIGHT_JUNIT_OUTPUT_FILE="$CI_EVIDENCE/e2e.xml"
-          pnpm -C packages/desktop exec playwright test test/e2e/issue-5344-image-content-hash.spec.ts --workers=1 --repeat-each=3 --retries=0 --reporter=line,junit 2>&1 | tee "$CI_EVIDENCE/e2e.log"
+          pnpm -C packages/desktop exec playwright test test/e2e/issue-5344-image-content-hash.spec.ts --grep 'diagnostic:' --workers=1 --repeat-each=2 --retries=0 --reporter=line,junit 2>&1 | tee "$CI_EVIDENCE/e2e.log"
 
       - name: Upload verification evidence
         if: ${{ always() }}

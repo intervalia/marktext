@@ -59,7 +59,7 @@ test.describe('Copy image to the relative assets folder', () => {
   let docDir: string
   let sourceDir: string
 
-  test.beforeAll(async() => {
+  test.beforeEach(async() => {
     const launched = await launchWithMarkdown('first\n')
     app = launched.app
     page = launched.page
@@ -71,7 +71,7 @@ test.describe('Copy image to the relative assets folder', () => {
     await page.waitForTimeout(500)
   })
 
-  test.afterAll(async() => {
+  test.afterEach(async() => {
     if (app) await app.close()
     fs.rmSync(sourceDir, { recursive: true, force: true })
   })
