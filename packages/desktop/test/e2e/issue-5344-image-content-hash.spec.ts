@@ -1,3 +1,4 @@
+import type { Muya } from '@muyajs/core'
 import { expect, test } from '@playwright/test'
 import type { ElectronApplication, Page } from 'playwright'
 import * as fs from 'node:fs'
@@ -5,7 +6,6 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import {
   clickMenuById,
-  getMarkdownContent,
   launchWithMarkdown,
   placeCaretInEditor,
   setSourceMarkdown
@@ -36,11 +36,17 @@ const insertImageFromPath = async(
   await page.waitForSelector(srcInput, { state: 'visible', timeout: 5000 })
   await page.fill(srcInput, imagePath)
   await page.press(srcInput, 'Enter')
+  const editor = page.locator('.editor-component .mu-content').first()
   let link = ''
   await expect
     .poll(
       async() => {
-        link = (await getMarkdownContent(page, app)).match(COPIED_IMAGE_LINK)?.[1] ?? ''
+        // Switching to source mode while the copy is pending can restore a stale image link.
+        const markdown = await editor.evaluate(element => {
+          const content = element as HTMLElement & { __MUYA_BLOCK__: { muya: Muya } }
+          return content.__MUYA_BLOCK__.muya.getMarkdown()
+        })
+        link = markdown.match(COPIED_IMAGE_LINK)?.[1] ?? ''
         return link
       },
       { timeout: 10000 }
