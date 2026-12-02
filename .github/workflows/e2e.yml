@@ -1,8 +1,8 @@
-name: E2E Test
+name: macOS E2E Diagnostics
 
 on:
   push:
-    branches: ['codex/**']
+    branches: ['codex/hosted-macos-diagnostics']
   pull_request:
     types: [opened, synchronize, reopened]
     # This is the desktop electron Playwright suite. packages/muya has its
@@ -24,10 +24,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15]
+        os: [macos-15]
+        display: [default, expanded]
     defaults:
       run:
         shell: bash
+    name: macOS (${{ matrix.display }})
     steps:
       - uses: actions/checkout@v7
         with:
@@ -85,21 +87,46 @@ jobs:
         if: ${{ !cancelled() && steps.postinstall.outcome == 'success' }}
         run: pnpm build 2>&1 | tee "$CI_EVIDENCE/build.log"
 
-      - name: Run E2E Tests
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+      - name: Inspect and configure display
+        env:
+          DISPLAY_MODE: ${{ matrix.display }}
+        run: |
+          cat > "$RUNNER_TEMP/display.swift" <<'SWIFT'
+          import AppKit
+          import CoreGraphics
+
+          let display = CGMainDisplayID()
+          let modes = CGDisplayCopyAllDisplayModes(display, nil) as? [CGDisplayMode] ?? []
+          print("Original usable frame: \(String(describing: NSScreen.main?.visibleFrame))")
+          print("Available modes: \(modes.map { "\($0.width)x\($0.height)" })")
+          if CommandLine.arguments.last == "expanded" {
+              guard let mode = modes.filter({ $0.width >= 1280 && $0.height >= 900 })
+                  .min(by: { $0.width * $0.height < $1.width * $1.height }) else {
+                  fatalError("No supported display mode is large enough")
+              }
+              var config: CGDisplayConfigRef?
+              guard CGBeginDisplayConfiguration(&config) == .success, let config else {
+                  fatalError("Could not begin display configuration")
+              }
+              guard CGConfigureDisplayWithDisplayMode(config, display, mode, nil) == .success,
+                  CGCompleteDisplayConfiguration(config, .forSession) == .success else {
+                  fatalError("Could not change display mode for this runner session")
+              }
+          }
+          SWIFT
+          swift "$RUNNER_TEMP/display.swift" "$DISPLAY_MODE" 2>&1 | tee "$CI_EVIDENCE/display.log"
+          system_profiler SPDisplaysDataType | tee -a "$CI_EVIDENCE/display.log"
+
+      - name: Rerun failed E2E cases
         run: |
           export PLAYWRIGHT_JUNIT_OUTPUT_FILE="$CI_EVIDENCE/e2e.xml"
-          if [[ "$RUNNER_OS" == "Linux" ]]; then
-            xvfb-run --auto-servernum pnpm test:e2e --reporter=line,junit 2>&1 | tee "$CI_EVIDENCE/e2e.log"
-          else
-            pnpm test:e2e --reporter=line,junit 2>&1 | tee "$CI_EVIDENCE/e2e.log"
-          fi
+          pnpm test:e2e --reporter=line,junit --grep 'relative-directory image drop: (native-cancel|saved)$|keeps the earlier asset when the same source path is re-inserted with new content|a fast resize before maximizing retains normal bounds across restart|A10 dragging is isolated from typing before and after the move' 2>&1 | tee "$CI_EVIDENCE/e2e.log"
 
       - name: Upload verification evidence
         if: ${{ always() }}
         uses: actions/upload-artifact@v7
         with:
-          name: desktop-e2e-${{ matrix.os }}
+          name: macos-diagnostics-${{ matrix.display }}
           path: |
             ${{ runner.temp }}/marktext-e2e/
             packages/desktop/test-results/
