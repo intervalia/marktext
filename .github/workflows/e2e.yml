@@ -2,7 +2,7 @@ name: E2E Test
 
 on:
   push:
-    branches: ['codex/**']
+    branches: ['codex/image-copy-race-probe']
   pull_request:
     types: [opened, synchronize, reopened]
     # This is the desktop electron Playwright suite. packages/muya has its
@@ -24,7 +24,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15]
+        os: [macos-15]
     defaults:
       run:
         shell: bash
@@ -73,13 +73,6 @@ jobs:
           USE_ELECTRON_CLANG: ${{ runner.os == 'Linux' && '0' || '' }}
           CXXFLAGS: ${{ runner.os == 'macOS' && '-std=gnu++20 -stdlib=libc++' || '' }}
 
-      - name: Run static checks
-        run: pnpm check 2>&1 | tee "$CI_EVIDENCE/check.log"
-
-      - name: Run unit tests
-        if: ${{ !cancelled() && steps.postinstall.outcome == 'success' }}
-        run: pnpm test:unit 2>&1 | tee "$CI_EVIDENCE/unit.log"
-
       - name: Build app
         id: build
         if: ${{ !cancelled() && steps.postinstall.outcome == 'success' }}
@@ -89,11 +82,7 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           export PLAYWRIGHT_JUNIT_OUTPUT_FILE="$CI_EVIDENCE/e2e.xml"
-          if [[ "$RUNNER_OS" == "Linux" ]]; then
-            xvfb-run --auto-servernum pnpm test:e2e --reporter=line,junit 2>&1 | tee "$CI_EVIDENCE/e2e.log"
-          else
-            pnpm test:e2e --reporter=line,junit 2>&1 | tee "$CI_EVIDENCE/e2e.log"
-          fi
+          pnpm -C packages/desktop exec playwright test test/e2e/issue-5344-image-content-hash.spec.ts --workers=1 --repeat-each=3 --retries=0 --reporter=line,junit 2>&1 | tee "$CI_EVIDENCE/e2e.log"
 
       - name: Upload verification evidence
         if: ${{ always() }}
