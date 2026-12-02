@@ -80,7 +80,20 @@ test.describe('Copy image to the relative assets folder', () => {
     test(controlled ? 'diagnostic: source handoff after the second copy resolves' : 'keeps the earlier asset when the same source path is re-inserted with new content', async() => {
       const source = path.join(sourceDir, 'shot.png')
       fs.writeFileSync(source, PNG)
-      const firstLink = await insertImageFromPath(page, app, source)
+      let firstLink: string
+      if (controlled) {
+        await openImageInput(page, app, source)
+        await page.press(srcInput, 'Enter')
+        firstLink = 'assets/' + createHash('sha1').update(PNG).digest('hex') + '.png'
+        await expect.poll(() => page.evaluate(() => {
+          const content = document.querySelector('.editor-component .mu-content') as HTMLElement & {
+            __MUYA_BLOCK__: { muya: Muya }
+          }
+          return content.__MUYA_BLOCK__.muya.getMarkdown()
+        })).toContain(firstLink)
+      } else {
+        firstLink = await insertImageFromPath(page, app, source)
+      }
       expect(fs.readFileSync(path.join(docDir, firstLink))).toEqual(PNG)
 
       fs.writeFileSync(source, CHANGED_PNG)
