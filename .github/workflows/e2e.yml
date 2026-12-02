@@ -24,7 +24,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15]
+        os: [ubuntu-24.04, macos-15, macos-15-intel]
     defaults:
       run:
         shell: bash
@@ -84,6 +84,12 @@ jobs:
         id: build
         if: ${{ !cancelled() && steps.postinstall.outcome == 'success' }}
         run: pnpm build 2>&1 | tee "$CI_EVIDENCE/build.log"
+
+      - name: Repeat image-copy regression
+        if: ${{ !cancelled() && runner.os == 'macOS' && steps.build.outcome == 'success' }}
+        run: |
+          export PLAYWRIGHT_JUNIT_OUTPUT_FILE="$CI_EVIDENCE/image-copy.xml"
+          pnpm -C packages/desktop exec playwright test test/e2e/issue-5344-image-content-hash.spec.ts --workers=1 --repeat-each=10 --retries=0 --reporter=line,junit 2>&1 | tee "$CI_EVIDENCE/image-copy.log"
 
       - name: Run E2E Tests
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
