@@ -1,6 +1,8 @@
 name: E2E Test
 
 on:
+  push:
+    branches: ['codex/**']
   pull_request:
     types: [opened, synchronize, reopened]
     # This is the desktop electron Playwright suite. packages/muya has its
@@ -12,13 +14,38 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
   e2e:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Prepare test evidence
+        run: |
+          CI_EVIDENCE="$RUNNER_TEMP/marktext-e2e"
+          mkdir -p "$CI_EVIDENCE"
+          printf 'CI_EVIDENCE=%s\n' "$CI_EVIDENCE" >> "$GITHUB_ENV"
+          {
+            git rev-parse HEAD
+            printf '%s %s\n' "$RUNNER_OS" "$RUNNER_ARCH"
+            uname -a
+          } | tee "$CI_EVIDENCE/runner.log"
 
       - name: Install System Dependencies
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y \
@@ -27,18 +54,53 @@ jobs:
             libdrm2 libgtk-3-0 libgbm1 libasound2t64
 
       - uses: ./.github/actions/setup
+        with:
+          node-version: '24.21.0'
 
       # Run the full postinstall: Electron binary download, patch-package,
       # electron-rebuild, and minify-locales.
       - name: Run postinstall
-        run: pnpm tsx scripts/postinstall.ts
+        id: postinstall
+        run: |
+          {
+            node --version
+            pnpm --version
+            pnpm tsx scripts/postinstall.ts
+          } 2>&1 | tee "$CI_EVIDENCE/postinstall.log"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           npm_config_user_agent: 'pnpm'
-          USE_ELECTRON_CLANG: '0'
+          USE_ELECTRON_CLANG: ${{ runner.os == 'Linux' && '0' || '' }}
+          CXXFLAGS: ${{ runner.os == 'macOS' && '-std=gnu++20 -stdlib=libc++' || '' }}
+
+      - name: Run static checks
+        run: pnpm check 2>&1 | tee "$CI_EVIDENCE/check.log"
+
+      - name: Run unit tests
+        if: ${{ !cancelled() && steps.postinstall.outcome == 'success' }}
+        run: pnpm test:unit 2>&1 | tee "$CI_EVIDENCE/unit.log"
 
       - name: Build app
-        run: pnpm build
+        id: build
+        if: ${{ !cancelled() && steps.postinstall.outcome == 'success' }}
+        run: pnpm build 2>&1 | tee "$CI_EVIDENCE/build.log"
 
       - name: Run E2E Tests
-        run: xvfb-run --auto-servernum pnpm test:e2e
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          export PLAYWRIGHT_JUNIT_OUTPUT_FILE="$CI_EVIDENCE/e2e.xml"
+          if [[ "$RUNNER_OS" == "Linux" ]]; then
+            xvfb-run --auto-servernum pnpm test:e2e --reporter=line,junit 2>&1 | tee "$CI_EVIDENCE/e2e.log"
+          else
+            pnpm test:e2e --reporter=line,junit 2>&1 | tee "$CI_EVIDENCE/e2e.log"
+          fi
+
+      - name: Upload verification evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: desktop-e2e-${{ matrix.os }}
+          path: |
+            ${{ runner.temp }}/marktext-e2e/
+            packages/desktop/test-results/
+          retention-days: 7
